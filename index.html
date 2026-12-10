@@ -25,6 +25,11 @@ input[readonly]{background:color-mix(in srgb,var(--bd) 45%,var(--card));color:va
 button.p{background:var(--ac);color:var(--acx);border-color:var(--ac);cursor:pointer;font-weight:600}
 button.g{cursor:pointer}button.x{color:var(--bad);cursor:pointer}
 .box{background:var(--card);border:1px solid var(--bd);border-radius:12px;padding:12px 14px;margin-bottom:10px}
+.sku-banner{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-top:10px;padding:12px 14px;border-radius:10px;background:color-mix(in srgb,var(--ac) 10%,var(--card));border:1px solid color-mix(in srgb,var(--ac) 35%,var(--bd))}
+.sku-banner.empty{background:color-mix(in srgb,var(--bd) 35%,var(--card));border-color:var(--bd)}
+.sku-num{font-size:28px;font-weight:800;line-height:1.1;color:var(--ac);letter-spacing:-.02em}
+.sku-banner.empty .sku-num{color:var(--mu)}
+.sku-meta{display:flex;flex-direction:column;gap:2px}
 form{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:8px}
 .r1{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap}
 .mu{color:var(--mu);font-size:13px}
@@ -62,7 +67,6 @@ img.ph{max-width:140px;max-height:110px;border-radius:8px;border:1px solid var(-
 <div id="list"></div>
 <div class="e" id="em" hidden></div>
 </div>
-<datalist id="masterSkuList"></datalist>
 <div id="toasts"></div>
 <script>
 // ISI dengan konfigurasi dari Firebase Console (Project settings > Your apps > Web app)
@@ -74,7 +78,7 @@ const ROLES={koor:"Koordinator",gudang:"Gudang",jastiper:"Jastiper"};
 // status yang butuh tindakan tiap role
 const TODO={gudang:["baru","dibayar","siap"],koor:["tersedia","tidak"],jastiper:["siap"]};
 let role=ls("role")||"koor",me=ls("me")||"",rows=[],prev=null,col=null,masterCol=null,assets=null;
-let masterMap={},masterUpdatedAt=null,masterSyncFn=null;
+let masterMap={},masterUpdatedAt=null,masterSyncFn=null,lastUploadCount=0;
 const PIN="6479",OPEN={};
 
 if(role!=="jastiper"&&!OPEN[role])role="jastiper";
@@ -83,20 +87,21 @@ const $=i=>document.getElementById(i);
 function el(t,c,x){const e=document.createElement(t);if(c)e.className=c;if(x!=null)e.textContent=x;return e}
 const mine=r=>role!=="jastiper"||(me&&r.jastiper.toLowerCase()===me.toLowerCase());
 const fmt=t=>new Date(t).toLocaleString("id-ID",{day:"numeric",month:"short",hour:"2-digit",minute:"2-digit"});
+const fmtStamp=t=>new Date(t).toLocaleString("id-ID",{day:"2-digit",month:"short",year:"numeric",hour:"2-digit",minute:"2-digit",second:"2-digit"});
 const normSku=s=>String(s||"").trim().toLowerCase();
 function findMaster(sku){
   const k=normSku(sku);
   return k&&masterMap[k]?masterMap[k]:null;
 }
 function saveMasterLocal(){
-  ls("master_items_v1",JSON.stringify({items:masterMap,updatedAt:masterUpdatedAt}));
+  ls("master_items_v1",JSON.stringify({items:masterMap,updatedAt:masterUpdatedAt,lastUploadCount}));
 }
 function loadMasterLocal(){
   try{
     const raw=ls("master_items_v1");
     if(!raw)return;
     const p=JSON.parse(raw);
-    if(p&&p.items){masterMap=p.items;masterUpdatedAt=p.updatedAt||null}
+    if(p&&p.items){masterMap=p.items;masterUpdatedAt=p.updatedAt||null;lastUploadCount=p.lastUploadCount||0}
   }catch(e){}
 }
 loadMasterLocal();
@@ -114,18 +119,7 @@ function notifFor(r,isNew){
   if(s==="siap"&&role==="koor")return"📦 Pesanan siap di-pickup: "+tag;
   if(s==="selesai"&&role==="koor")return"🤝 Sudah diserahkan: "+tag;
 }
-function syncDatalist(){
-  const dl=$("masterSkuList");if(!dl)return;
-  dl.textContent="";
-  Object.values(masterMap).slice(0,500).forEach(m=>{
-    const op=document.createElement("option");
-    op.value=m.sku;
-    op.label=m.deskripsi;
-    dl.appendChild(op);
-  });
-}
 function render(){
-  syncDatalist();
   const tb=$("tabs");tb.textContent="";
   Object.keys(ROLES).forEach(k=>{
     const b=el("button","tab"+(k===role?" a":""),ROLES[k]);
@@ -164,11 +158,18 @@ function masterBox(){
   const left=el("div");
   left.appendChild(el("b",null,"📋 Master Data Produk Event (Tim Gudang)"));
   const count=Object.keys(masterMap).length;
-  left.appendChild(el("div","mu",count
-    ? count+" SKU/PLU aktif"+(masterUpdatedAt?" · Update: "+fmt(masterUpdatedAt):"")
-    : "Belum ada master data terupload. Download template atau upload Excel (.xlsx/.csv) agar deskripsi SKU/PLU otomatis terkunci saat diinput."));
-  head.append(left,el("span","tag"+(count?" ok":""),count?count+" SKU":"Kosong"));
+  left.appendChild(el("div","mu","Download template atau upload Excel (.xlsx/.csv) agar deskripsi SKU/PLU otomatis terkunci saat diinput."));
+  head.append(left,el("span","tag"+(count?" ok":""),count?"Aktif":"Kosong"));
   box.appendChild(head);
+
+  const banner=el("div","sku-banner"+(count?"":" empty"));
+  const meta=el("div","sku-meta");
+  meta.appendChild(el("span","mu",count?"Total SKU / PLU Terdaftar":"Belum Ada Master Data"));
+  meta.appendChild(el("span","mu",count
+    ? (masterUpdatedAt?"Update terakhir: "+fmt(masterUpdatedAt):"Tersedia di sistem")+(lastUploadCount?" · Upload terakhir: +"+lastUploadCount+" baris":"")
+    : "Klik Download Template (.xlsx) lalu upload file master event."));
+  banner.append(el("div","sku-num",count?count.toLocaleString("id-ID")+" SKU":"0 SKU"),meta);
+  box.appendChild(banner);
 
   const controls=el("div","act");
   const tplBtn=btn("⬇ Download Template (.xlsx)","g",downloadMasterTemplate);
@@ -229,8 +230,9 @@ function masterBox(){
       }
       masterMap=nextMap;
       masterUpdatedAt=now;
+      lastUploadCount=valid;
       saveMasterLocal();
-      toast("Master data tersimpan ("+Object.keys(masterMap).length+" SKU)");
+      toast("Master data tersimpan: "+Object.keys(masterMap).length+" SKU");
       render();
     }catch(err){
       console.error("Upload master error:",err);
@@ -247,7 +249,7 @@ function masterBox(){
       if(!confirm("Hapus semua master data produk event?"))return;
       try{
         if(masterSyncFn)await masterSyncFn({},true);
-        masterMap={};masterUpdatedAt=null;saveMasterLocal();
+        masterMap={};masterUpdatedAt=null;lastUploadCount=0;saveMasterLocal();
         toast("Master data dihapus");render();
       }catch(e){alert("Gagal menghapus master data.")}
     });
@@ -269,7 +271,8 @@ function formNew(){
   const rowsL=[];
   const addRow=()=>{
     const r=el("div");r.style.cssText="display:grid;grid-template-columns:minmax(90px,1fr) minmax(110px,2fr) 64px 32px;gap:8px;align-items:end;margin-bottom:8px";
-    const s=inp("Ketik SKU/PLU",0,1);s.setAttribute("list","masterSkuList");
+    const s=inp("Ketik SKU/PLU",0,1);
+    s.autocomplete="off";
     const i=inp("Nama barang (otomatis jika cocok)",0,1);
     const q=inp("1","number",1);q.min=1;q.value=1;
     const x=el("button","x","✕");x.type="button";x.title="Hapus baris";
@@ -331,7 +334,7 @@ function card(r){
   t.appendChild(l);t.appendChild(el("span","st s-"+r.status+(TODO[role].includes(r.status)?" todo":""),ST[r.status]));
   c.appendChild(t);
   const a=el("div","act");
-  const up=(label,cb)=>{const w=el("label");const f=el("input");f.type="file";f.accept="image/*";f.hidden=true;
+  const up=(label,cb)=>{const w=el("label");const f=el("input");f.type="file";f.accept="image/*";f.setAttribute("capture","environment");f.hidden=true;
     const b=el("span","tag ac",label);b.style.cursor="pointer";b.style.padding="8px 12px";
     f.onchange=async()=>{if(!f.files[0])return;b.textContent="Mengunggah…";
       try{if(!assets)throw 0;const x=await assets.upload(f.files[0]);cb(x.url)}catch(e){alert("Upload gagal. Periksa koneksi internet.");b.textContent=label}};
@@ -339,10 +342,10 @@ function card(r){
   if(role==="gudang"){
     if(r.status==="baru"){a.appendChild(btn("✅ Barang tersedia","p",()=>go(r,"tersedia","Gudang")));a.appendChild(btn("Tidak tersedia","x",()=>go(r,"tidak","Gudang")));a.appendChild(btn("✏️ Edit qty","g",()=>showQty(r)))}
     if(r.status==="dibayar")a.appendChild(btn("📦 Pesanan siap diambil","p",()=>go(r,"siap","Gudang")));
-    if(r.status==="siap")a.appendChild(up("📷 Foto serah terima & verifikasi",u=>go(r,"selesai","Gudang",{foto:u})));
+    if(r.status==="siap")a.appendChild(up("📷 Foto serah terima (Timestamp)",u=>go(r,"selesai","Gudang",{foto:u})));
   }
   if(role==="koor"){
-    if(r.status==="tersedia")a.appendChild(up("📷 Upload bukti bayar",u=>go(r,"dibayar","Koordinator",{bukti:u})));
+    if(r.status==="tersedia")a.appendChild(up("📷 Kamera bukti bayar (Timestamp)",u=>go(r,"dibayar","Koordinator",{bukti:u})));
     if(r.status==="tidak")a.appendChild(btn("Hapus","x",()=>{if(confirm("Hapus?"))col?col.doc(r.id).delete():(rows=rows.filter(x=>x!==r),render())}));
   }
   if(role==="jastiper"&&r.status==="siap")c.appendChild(el("div","info","Barang siap! Silakan pick up ke gudang dan tunjukkan namamu."));
@@ -418,7 +421,28 @@ render();
 (async()=>{
   const FB=window.FIREBASE_CONFIG;
   if(!FB||!FB.apiKey||FB.apiKey.startsWith("ISI")){$("ls").textContent="Mode lokal (isi konfigurasi Firebase)";return}
-  function shrink(f){return new Promise((res,rej)=>{const i=new Image,u=URL.createObjectURL(f);i.onload=()=>{const k=Math.min(1,900/Math.max(i.width,i.height)),c=document.createElement("canvas");c.width=i.width*k;c.height=i.height*k;c.getContext("2d").drawImage(i,0,0,c.width,c.height);URL.revokeObjectURL(u);res(c.toDataURL("image/jpeg",.6))};i.onerror=rej;i.src=u})}
+  function shrink(f){return new Promise((res,rej)=>{const i=new Image,u=URL.createObjectURL(f);i.onload=()=>{
+    const k=Math.min(1,900/Math.max(i.width,i.height)),c=document.createElement("canvas");
+    c.width=Math.round(i.width*k);c.height=Math.round(i.height*k);
+    const ctx=c.getContext("2d");
+    ctx.drawImage(i,0,0,c.width,c.height);
+    const stamp=fmtStamp(Date.now())+" · "+ROLES[role];
+    const fs=Math.max(13,Math.round(Math.min(c.width,c.height)*0.032));
+    ctx.font="bold "+fs+"px system-ui,-apple-system,Segoe UI,Roboto,sans-serif";
+    const pad=Math.round(fs*0.55);
+    const tw=ctx.measureText(stamp).width;
+    const bh=fs+pad*1.5;
+    const bw=tw+pad*2;
+    const bx=Math.max(8,c.width-bw-Math.round(fs*0.7));
+    const by=Math.max(8,c.height-bh-Math.round(fs*0.7));
+    ctx.fillStyle="rgba(0,0,0,.65)";
+    ctx.fillRect(bx,by,bw,bh);
+    ctx.fillStyle="#ffffff";
+    ctx.textBaseline="middle";
+    ctx.fillText(stamp,bx+pad,by+bh/2);
+    URL.revokeObjectURL(u);
+    res(c.toDataURL("image/jpeg",.65));
+  };i.onerror=rej;i.src=u})}
   try{
     const V="https://www.gstatic.com/firebasejs/10.12.2/";
     const [A,F,U]=await Promise.all([import(V+"firebase-app.js"),import(V+"firebase-firestore.js"),import(V+"firebase-auth.js")]);
