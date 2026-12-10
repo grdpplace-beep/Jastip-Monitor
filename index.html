@@ -147,6 +147,17 @@ function render(){
   $("em").hidden=v.length>0;
   $("em").textContent=role==="jastiper"&&!me?"Isi namamu di atas untuk melihat pesananmu.":"Belum ada pesanan.";
 }
+function downloadMasterTemplate(){
+  if(typeof XLSX==="undefined"){alert("Library Excel belum termuat.");return}
+  const rows=[
+    {SKU:"PLU001",Deskripsi:"Contoh Nama Produk Event"}
+  ];
+  const ws=XLSX.utils.json_to_sheet(rows,{header:["SKU","Deskripsi"]});
+  ws["!cols"]=[{wch:18},{wch:42}];
+  const wb=XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb,ws,"MasterProduk");
+  XLSX.writeFile(wb,"template-master-event.xlsx");
+}
 function masterBox(){
   const box=el("div","box");
   const head=el("div","r1");
@@ -155,11 +166,13 @@ function masterBox(){
   const count=Object.keys(masterMap).length;
   left.appendChild(el("div","mu",count
     ? count+" SKU/PLU aktif"+(masterUpdatedAt?" · Update: "+fmt(masterUpdatedAt):"")
-    : "Belum ada master data terupload. Upload Excel (.xlsx/.csv) agar deskripsi SKU/PLU otomatis terkunci saat diinput."));
+    : "Belum ada master data terupload. Download template atau upload Excel (.xlsx/.csv) agar deskripsi SKU/PLU otomatis terkunci saat diinput."));
   head.append(left,el("span","tag"+(count?" ok":""),count?count+" SKU":"Kosong"));
   box.appendChild(head);
 
   const controls=el("div","act");
+  const tplBtn=btn("⬇ Download Template (.xlsx)","g",downloadMasterTemplate);
+
   const modeSel=document.createElement("select");
   modeSel.title="Mode upload master data";
   const opReplace=document.createElement("option");opReplace.value="replace";opReplace.textContent="Timpa event baru (Replace)";
@@ -224,7 +237,7 @@ function masterBox(){
     }
   };
 
-  controls.append(modeSel,lbl);
+  controls.append(tplBtn,modeSel,lbl);
   if(Object.keys(masterMap).length){
     const clr=btn("Hapus master","x",async()=>{
       if(!confirm("Hapus semua master data produk event?"))return;
@@ -350,8 +363,8 @@ function showQty(r){
     if(!q.some(n=>n>0)){m.textContent="Semua jumlah 0. Gunakan tombol Tidak tersedia.";return}
     const ch=[];
     const lines=base.map((x,k)=>{const y={sku:x.sku||"",nama:x.nama,qty:q[k],inMaster:x.inMaster};const o0=x.qty0!=null?x.qty0:x.qty;if(o0!==q[k]){y.qty0=o0;ch.push(x.nama+" "+o0+"→"+q[k])}return y});
-    ok.disabled=true;    const d={lines,items:lines.filter(x=>x.qty>0).map(x=>x.nama+" ×"+x.qty).join(", "),upd:Date.now(),status:"tersedia",hist:(r.hist||[]).concat(ch.length?[{s:r.status,t:Date.now(),by:"Gudang, qty diubah: "+ch.join(", ")}]:[],{s:"tersedia",t:Date.now(),by:"Gudang"})};
     ok.disabled=true;
+    const d={lines,items:lines.filter(x=>x.qty>0).map(x=>x.nama+" ×"+x.qty).join(", "),upd:Date.now(),status:"tersedia",hist:(r.hist||[]).concat(ch.length?[{s:r.status,t:Date.now(),by:"Gudang, qty diubah: "+ch.join(", ")}]:[],{s:"tersedia",t:Date.now(),by:"Gudang"})};
     try{if(col)await col.doc(r.id).update(d);else{Object.assign(r,d);render()}o.remove();toast("Dikonfirmasi tersedia")}
     catch(e){m.textContent="Gagal menyimpan. Periksa koneksi internet.";ok.disabled=false}
   });
@@ -428,12 +441,8 @@ render();
       await batch.commit();
     };
     assets={upload:f=>shrink(f).then(url=>({url}))};
-  }catch(e){$("ls").textContent="Gagal terhubung ("+(e.code||e.message)+")";return}
 
-  F_ON_MASTER:
-  try{
-    const {onSnapshot}=await import("https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js");
-    onSnapshot(masterCol,snap=>{
+    F.onSnapshot(masterCol,snap=>{
       const next={};
       let latest=null;
       snap.docs.forEach(d=>{
@@ -449,7 +458,7 @@ render();
       saveMasterLocal();
       render();
     });
-  }catch(e){}
+  }catch(e){$("ls").textContent="Gagal terhubung ("+(e.code||e.message)+")";return}
 
   col.onSnapshot(s=>{
     const next=s.docs.map(d=>Object.assign({id:d.id},d.data()));
