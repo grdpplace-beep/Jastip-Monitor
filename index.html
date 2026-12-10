@@ -193,6 +193,7 @@ function masterBox(){
     if(!f)return;
     if(typeof XLSX==="undefined"){stMsg.textContent="Library Excel belum termuat. Periksa koneksi.";fileIn.value="";return}
     upBtn.textContent="Membaca Excel…";
+    stMsg.textContent="";
     try{
       const buf=await f.arrayBuffer();
       const wb=XLSX.read(buf,{type:"array"});
@@ -201,8 +202,10 @@ function masterBox(){
       const parsed={};
       let valid=0;
       jsonRows.forEach(row=>{
-        const rawSku=row.SKU??row.sku??row.PLU??row.plu??row.Kode??row.kode??"";
-        const rawDesc=row.Deskripsi??row.deskripsi??row["Nama Produk"]??row["Nama Barang"]??row.nama_produk??row.nama_barang??row.Nama??row.nama??"";
+        const normRow={};
+        Object.keys(row).forEach(k=>{normRow[String(k).trim().toLowerCase()]=row[k]});
+        const rawSku=normRow["sku"]??normRow["plu"]??normRow["kode"]??"";
+        const rawDesc=normRow["deskripsi"]??normRow["nama produk"]??normRow["nama barang"]??normRow["nama_produk"]??normRow["nama_barang"]??normRow["nama"]??"";
         const sku=String(rawSku).trim();
         const deskripsi=String(rawDesc).trim();
         const k=normSku(sku);
@@ -212,7 +215,7 @@ function masterBox(){
         }
       });
       if(!valid){
-        stMsg.textContent="Tidak ada baris valid. Pastikan ada kolom SKU/PLU dan Deskripsi/Nama Barang.";
+        stMsg.textContent="Tidak ada baris valid. Pastikan header kolom SKU/PLU dan Deskripsi/Nama Barang ada di baris 1.";
         upBtn.textContent="📤 Upload Excel Master Data";
         fileIn.value="";
         return;
@@ -230,7 +233,8 @@ function masterBox(){
       toast("Master data tersimpan ("+Object.keys(masterMap).length+" SKU)");
       render();
     }catch(err){
-      stMsg.textContent="Gagal memproses file Excel.";
+      console.error("Upload master error:",err);
+      stMsg.textContent="Gagal: "+(err.code||err.message||"periksa format file & Firestore rules");
       upBtn.textContent="📤 Upload Excel Master Data";
     }finally{
       fileIn.value="";
@@ -425,20 +429,27 @@ render();
     col={doc:id=>({set:o=>F.setDoc(F.doc(db,"orders",id),o),update:o=>F.updateDoc(F.doc(db,"orders",id),o),delete:()=>F.deleteDoc(F.doc(db,"orders",id))}),
       onSnapshot:(ok,er)=>F.onSnapshot(cr,ok,er)};
     masterSyncFn=async(nextMap,replaceAll)=>{
-      const existingSnap=await F.getDocs(masterCol);
-      const batch=F.writeBatch(db);
+      const ops=[];
       if(replaceAll){
-        existingSnap.docs.forEach(d=>batch.delete(d.ref));
+        const existingSnap=await F.getDocs(masterCol);
+        existingSnap.docs.forEach(d=>ops.push({type:"delete",ref:d.ref}));
       }
       Object.entries(nextMap).forEach(([k,val])=>{
-        const docId=encodeURIComponent(k);
-        batch.set(F.doc(db,"master_items",docId),{
-          sku:val.sku,
-          deskripsi:val.deskripsi,
-          updatedAt:val.updatedAt||Date.now()
+        const safeId=encodeURIComponent(k).replace(/\./g,"%2E");
+        ops.push({
+          type:"set",
+          ref:F.doc(db,"master_items",safeId),
+          data:{sku:val.sku,deskripsi:val.deskripsi,updatedAt:val.updatedAt||Date.now()}
         });
       });
-      await batch.commit();
+      for(let i=0;i<ops.length;i+=400){
+        const batch=F.writeBatch(db);
+        ops.slice(i,i+400).forEach(op=>{
+          if(op.type==="delete")batch.delete(op.ref);
+          else batch.set(op.ref,op.data);
+        });
+        await batch.commit();
+      }
     };
     assets={upload:f=>shrink(f).then(url=>({url}))};
 
